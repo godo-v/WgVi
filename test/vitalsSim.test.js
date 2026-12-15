@@ -35,26 +35,44 @@ test('a scenario drifts to its target and "off" stops that vital only', () => {
   assert.ok(later.some((s) => s.type === 'resp'));
 });
 
-test('simulated heart rate never steers activity detection', () => {
-  // Same real accelerometer data with and without a simulated racing heart.
+test('simulated heart rate is fused into activity detection, like a real one', () => {
+  // Same accelerometer data with and without a simulated racing heart.
   const classify = (withHr) => {
     const hub = new SensorHub();
     const engine = new AnalysisEngine({ hub });
     const model = new CollarModel({ scenario: 'resting', seed: 3, accelOnly: true });
     const sim = new VitalsSimulator({ hr: 'exercise', seed: 3 });
     const start = 1_000_000;
-    const states = [];
+    const results = [];
     for (let sec = 1; sec <= 40; sec++) {
       for (const line of model.step(1000)) {
         const sample = parseLine(line);
         if (sample) hub.ingest({ ...sample, at: start + sec * 1000 });
       }
       if (withHr) sim.tick(start + sec * 1000).forEach((s) => hub.ingest(s));
-      states.push(engine.tick(start + sec * 1000).activity?.scores ?? null);
+      results.push(engine.tick(start + sec * 1000).activity);
     }
-    return states;
+    return results.filter(Boolean).at(-1);
   };
-  assert.deepEqual(classify(true), classify(false));
+  const plain = classify(false);
+  const fused = classify(true);
+  assert.equal(plain.usedHr, false);
+  assert.equal(fused.usedHr, true);
+  assert.ok(fused.scores.resting < plain.scores.resting, 'a racing heart lowers the resting score');
+  assert.equal(fused.state, 'resting', 'heart rate alone cannot invent movement');
+});
+
+test('"Matches activity" vitals follow the activity the accelerometer detects', () => {
+  const sim = new VitalsSimulator({ restingHr: 80, seed: 4 });
+  const last = (samples, type) => samples.filter((s) => s.type === type).at(-1);
+  const resting = run(sim, 60, 1_000_000);
+  sim.tick(2_000_000, 'running'); // later ticks keep the last activity
+  const running = run(sim, 90, 2_001_000);
+  assert.ok(Math.abs(last(resting, 'hr').bpm - 80) < 8, 'resting heart rate');
+  assert.ok(Math.abs(last(resting, 'resp').bpm - 22) < 4, 'resting breathing');
+  assert.ok(last(running, 'hr').bpm > 140, 'running doubles the heart rate');
+  assert.ok(last(running, 'resp').bpm > 100, 'running dogs pant');
+  assert.ok(last(running, 'temp').celsius > 39, 'and warm up');
 });
 
 test('simulated vitals do not hide a silent collar', () => {

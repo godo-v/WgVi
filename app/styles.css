@@ -337,6 +337,22 @@ button.icon {
   margin-top: 6px;
 }
 
+.chart-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.card.split {
+  display: flex;
+  flex-direction: column;
+}
+
+.card.split .half + .half {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
 .chart.small {
   height: 60px;
 }
