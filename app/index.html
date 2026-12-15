@@ -50,9 +50,10 @@
       </section>
 
       <section class="card wide">
-        <h2>Accelerometer</h2>
-        <canvas id="accel-chart" class="chart" aria-label="Accelerometer x, y, z, last 10 seconds"></canvas>
+        <h2>Accelerometer <span class="tag">mph</span></h2>
+        <canvas id="accel-chart" class="chart" aria-label="Collar speed along the x, y and z axes in miles per hour, last 10 seconds"></canvas>
         <div class="legend"><span class="k x">x</span><span class="k y">y</span><span class="k z">z</span><span id="accel-sub" class="muted"></span></div>
+        <p class="muted chart-note">How fast the collar moves along each of its axes. The scale starts at 5 mph and grows when the dog moves faster.</p>
       </section>
 
       <section class="card">
@@ -65,13 +66,22 @@
         <canvas id="hr-chart" class="chart small" aria-label="Heart rate, last 5 minutes"></canvas>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <h2>Temperature <span class="tag">simulated</span></h2>
-          <select id="sim-temp" class="vital-sim" aria-label="Simulated temperature"></select>
+      <section class="card split">
+        <div class="half">
+          <div class="card-head">
+            <h2>Speed <span class="tag">accelerometer</span></h2>
+          </div>
+          <div class="big"><span id="speed-value">—</span><small>mph</small></div>
+          <div id="speed-sub" class="muted"></div>
         </div>
-        <div class="big"><span id="temp-value">—</span><small id="temp-unit">°C</small></div>
-        <div id="temp-sub" class="muted"></div>
+        <div class="half">
+          <div class="card-head">
+            <h2>Temperature <span class="tag">simulated</span></h2>
+            <select id="sim-temp" class="vital-sim" aria-label="Simulated temperature"></select>
+          </div>
+          <div class="big"><span id="temp-value">—</span><small id="temp-unit">°C</small></div>
+          <div id="temp-sub" class="muted"></div>
+        </div>
       </section>
 
       <section class="card">

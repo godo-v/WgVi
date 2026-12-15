@@ -12,7 +12,8 @@ import { DEFAULT_PROFILE, vitalsFor, activityGoal } from './analysis/profile.js'
 import { CloudSync, MinuteSummarizer } from './cloud/cloudSync.js';
 import { Recorder } from './recorder.js';
 import { VitalsSimulator, HR_SCENARIOS, TEMP_SCENARIOS, RESP_SCENARIOS } from './vitalsSim.js';
-import { drawLines } from './ui/charts.js';
+import { drawLines, drawAxisChart } from './ui/charts.js';
+import { axisSpeedsMph, speedAxisMax, stepLengthM } from './analysis/speed.js';
 
 const $ = (id) => document.getElementById(id);
 const storage = createStorage();
@@ -23,13 +24,21 @@ let settings = {
   fahrenheit: false,
   showAllDevices: false,
   // Heart rate, temperature and breathing are simulated (the collar measures
-  // movement only). One scenario per vital, picked on its card.
-  simVitals: { hr: 'normal', temp: 'normal', resp: 'normal' },
+  // movement only). One scenario per vital, picked on its card. "auto" =
+  // matches the activity the accelerometer detects.
+  simVitals: { hr: 'auto', temp: 'auto', resp: 'auto' },
   cloudEnabled: false,
   endpoint: '',
   apiKey: '',
   ...storage.get('settings', {}),
 };
+// Version 2: vitals follow the detected activity by default. Older saved
+// settings (all "normal") move to the new default once.
+if ((settings.simVitalsVersion ?? 1) < 2) {
+  settings.simVitals = { hr: 'auto', temp: 'auto', resp: 'auto' };
+  settings.simVitalsVersion = 2;
+  storage.set('settings', settings);
+}
 if (!settings.deviceId) {
   settings.deviceId = crypto.randomUUID?.() ?? `dev-${Date.now()}`;
   storage.set('settings', settings);
@@ -168,7 +177,7 @@ const VITAL_DROPDOWNS = { hr: HR_SCENARIOS, temp: TEMP_SCENARIOS, resp: RESP_SCE
 for (const [kind, scenarios] of Object.entries(VITAL_DROPDOWNS)) {
   const select = $(`sim-${kind}`);
   for (const [value, label] of Object.entries(scenarios)) select.add(new Option(label, value));
-  select.value = scenarios[settings.simVitals[kind]] ? settings.simVitals[kind] : 'normal';
+  select.value = scenarios[settings.simVitals[kind]] ? settings.simVitals[kind] : 'auto';
   select.onchange = () => {
     vitalsSim.set(kind, select.value);
     if (select.value === 'off') hub.clear(kind);
@@ -178,8 +187,10 @@ for (const [kind, scenarios] of Object.entries(VITAL_DROPDOWNS)) {
   };
 }
 
+// "Matches activity" vitals follow what the accelerometer currently detects.
 function pumpVitals() {
-  for (const sample of vitalsSim.tick(Date.now())) recorder.addSample(hub.ingest(sample));
+  const activity = engine.last?.activity?.state ?? null;
+  for (const sample of vitalsSim.tick(Date.now(), activity)) recorder.addSample(hub.ingest(sample));
 }
 
 const support = bluetoothSupport();
@@ -215,6 +226,7 @@ setInterval(() => cloud.flush(), 5 * 60 * 1000); // retry anything queued while 
 function render(u) {
   renderActivity(u);
   renderVitals(u);
+  renderSpeed(u);
   renderToday(u.totals);
   renderGait(u.gait);
   renderAlerts(u.alerts.active);
@@ -299,6 +311,21 @@ function renderVitals(u) {
   else $('resp-sub').textContent = `Normally under ${VITALS.respRestingMax}/min at rest; panting is normal during exercise`;
 }
 
+function renderSpeed(u) {
+  const mph = u.speedMph;
+  $('speed-value').textContent = mph == null ? '—' : mph.toFixed(1);
+  const state = u.activity?.state;
+  const f = u.features;
+  let sub;
+  if (mph == null) sub = collar ? 'Waiting for movement data' : 'Connect the collar or start the simulator';
+  else if (!state) sub = 'Collecting a few seconds of movement…';
+  else if (state === 'resting' || state === 'sleeping') sub = 'Not moving';
+  else if ((state === 'walking' || state === 'running') && f?.cadenceHz > 0) {
+    sub = `Estimated from ${f.cadenceHz.toFixed(1)} steps/s and a ${stepLengthM(profile.weightKg).toFixed(2)} m step (${profile.weightKg} kg dog)`;
+  } else sub = 'Rough estimate: no steady step rhythm';
+  $('speed-sub').textContent = sub;
+}
+
 function formatTemp(celsius) {
   return settings.fahrenheit ? ((celsius * 9) / 5 + 32).toFixed(1) : celsius.toFixed(1);
 }
@@ -360,20 +387,23 @@ function renderCloud(s) {
 }
 
 // Accelerometer chart redraws ~10×/s for a live feel.
+const CHART_SPAN_MS = 10_000;
 let lastChart = 0;
 function chartLoop(ts) {
   if (ts - lastChart > 100) {
     lastChart = ts;
     const buf = hub.accel;
-    const from = buf.length ? buf[buf.length - 1].t - 10_000 : 0;
-    const win = buf.filter((s) => s.t >= from);
-    drawLines(
+    const end = buf.length ? buf[buf.length - 1].t : 0;
+    // 4 extra seconds let the gravity estimate settle before the shown part.
+    const speeds = axisSpeedsMph(buf.filter((s) => s.t >= end - CHART_SPAN_MS - 4000)).filter((s) => s.t >= end - CHART_SPAN_MS);
+    const peak = Math.max(0, ...speeds.flatMap((s) => [s.x, s.y, s.z]));
+    drawAxisChart(
       $('accel-chart'),
-      ['x', 'y', 'z'].map((k) => ({ points: win.map((s) => [s.t, s[k]]), color: `--${k}` })),
-      { min: -2, max: 2 },
+      ['x', 'y', 'z'].map((k) => ({ points: speeds.map((s) => [s.t, s[k]]), color: `--${k}` })),
+      { max: speedAxisMax(peak), end, spanMs: CHART_SPAN_MS, unit: 'mph' },
     );
     const f = engine.last?.features;
-    $('accel-sub').textContent = f ? `movement ${f.vedba.toFixed(3)} g` : '';
+    $('accel-sub').textContent = speeds.length ? `peak ${peak.toFixed(1)} mph${f ? ` · movement ${f.vedba.toFixed(2)} g` : ''}` : '';
   }
   requestAnimationFrame(chartLoop);
 }

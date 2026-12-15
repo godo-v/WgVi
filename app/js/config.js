@@ -97,6 +97,21 @@ export const SIZE_PROFILES = {
   large: { label: 'Large (over 25 kg)', restingHr: 70, restingHrMax: 100, maxHr: 190, goalMin: 75 },
 };
 
+// Speed estimates (app/js/analysis/speed.js). Starting points: calibrate by
+// timing the dog over a measured distance and adjusting stepLengthM.
+export const SPEED = {
+  axisMinMph: 5, // the accelerometer chart never shows less than 0-5 mph
+  gravityTauSec: 2, // how slowly the gravity estimate follows the collar tilting
+  leakTauSec: 1, // per-axis speed fades back to 0 over ~1 s without acceleration
+  referenceWeightKg: 20,
+  stepLengthM: 0.55, // walking step of a 20 kg dog
+  strideGrowthFromG: 0.1, // above this much movement, strides get longer...
+  strideGrowthPerG: 2.5, // ...by 250% per extra g (trot, gallop)
+  irregularMsPerG: 6, // play/sniffing without rhythm: m/s per g of movement
+  smoothing: 0.4, // EMA factor: how fast the displayed speed follows changes
+  maxMph: 45, // nothing on four legs is faster
+};
+
 export const CLOUD = {
   summaryPeriodSec: 60, // only one summary per minute leaves the device
   maxQueued: 1440, // one day of summaries

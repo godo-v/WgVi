@@ -2,13 +2,14 @@
 // SensorHub, classifies the activity, learns the dog's resting heart rate,
 // updates gait metrics and alerts, and keeps today's time-per-activity.
 
-import { ANALYSIS, VITALS } from '../config.js';
+import { ANALYSIS, VITALS, SPEED } from '../config.js';
 import { Emitter, todayKey } from '../util.js';
 import { accelFeatures } from './features.js';
 import { ActivityClassifier } from './activity.js';
 import { GaitAnalyzer } from './gait.js';
 import { AlertEngine } from './alerts.js';
 import { vitalsFor, DEFAULT_PROFILE } from './profile.js';
+import { travelSpeedMph } from './speed.js';
 
 export class AnalysisEngine extends Emitter {
   constructor({ hub, getProfile = () => DEFAULT_PROFILE, totals = null }) {
@@ -22,6 +23,7 @@ export class AnalysisEngine extends Emitter {
     this.restSince = null;
     this.totals = totals?.date === todayKey() ? totals : emptyTotals();
     this.last = null;
+    this.speedMph = null; // estimated travel speed; null = no movement data
   }
 
   restingHr() {
@@ -31,20 +33,22 @@ export class AnalysisEngine extends Emitter {
   tick(now = Date.now(), { connected = true } = {}) {
     const vitals = vitalsFor(this.getProfile());
     const hub = this.hub;
+    // Heart rate (measured or simulated) re-weights the accelerometer's scores.
     const hr = hub.freshHeartRate(now);
-    // Simulated heart rate is for display and alerts only: activity and the
-    // learned resting baseline come from real measurements.
-    const measuredHr = hub.latest.hr?.simulated ? null : hr;
     const window = hub.accelWindow(ANALYSIS.windowSec);
     const accelFresh = window.length && now - window[window.length - 1].at < 2000;
     const features = accelFresh ? accelFeatures(window, { defaultHz: ANALYSIS.defaultSampleHz }) : null;
 
     let activity = null;
     if (features && features.spanSec >= ANALYSIS.windowSec * 0.75) {
-      activity = this.classifier.update({ features, hr: measuredHr, restingHr: this.restingHr(), now });
-      this.#learnRestingHr(activity.state, measuredHr, vitals, now);
+      activity = this.classifier.update({ features, hr, restingHr: this.restingHr(), now });
+      this.#learnRestingHr(activity.state, hr, vitals, now);
       this.gait.update(features, activity.state);
       this.#count(activity.state, now);
+      const target = travelSpeedMph(features, activity.state, this.getProfile().weightKg);
+      this.speedMph = this.speedMph == null ? target : this.speedMph + SPEED.smoothing * (target - this.speedMph);
+    } else if (!features) {
+      this.speedMph = null;
     }
 
     const temp = hub.fresh('temp', now);
@@ -64,7 +68,7 @@ export class AnalysisEngine extends Emitter {
       lastSampleAt: hub.lastSampleAt,
     });
 
-    this.last = { now, activity, features, hr, restingHr: this.restingHr(), vitals, gait, alerts, totals: this.totals };
+    this.last = { now, activity, features, hr, restingHr: this.restingHr(), vitals, gait, alerts, totals: this.totals, speedMph: this.speedMph };
     this.emit('update', this.last);
     return this.last;
   }
@@ -98,6 +102,7 @@ export class AnalysisEngine extends Emitter {
 
   reset() {
     this.restSince = null;
+    this.speedMph = null;
     this.classifier.reset();
     this.gait.reset();
     this.alerts.reset();
